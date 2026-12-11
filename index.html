@@ -391,6 +391,7 @@ input[type=range]{width:100%;accent-color:var(--rosa)}
 /* iPhone: campos de data e hora ignoram a largura e passam da borda do cartão */
 input.inp[type=date],input.inp[type=time]{-webkit-appearance:none;appearance:none;display:block;width:100%;max-width:100%;min-width:0;line-height:48px;text-align:left}
 input.inp[type=date]::-webkit-date-and-time-value,input.inp[type=time]::-webkit-date-and-time-value{text-align:left;margin:0}
+.seg.vozes{grid-auto-flow:row;grid-template-columns:1fr 1fr;border-radius:24px}
 .seg button svg.i{width:15px;height:15px;vertical-align:-3px;margin-right:2px}
 .pals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 @media (min-width:640px){.pals{grid-template-columns:repeat(3,minmax(0,1fr))}}
@@ -410,6 +411,8 @@ input.inp[type=date]::-webkit-date-and-time-value,input.inp[type=time]::-webkit-
 .fala{display:inline-flex;align-items:center;gap:5px;font-size:12px}
 .fala svg{width:15px;height:15px}
 .msg .who .fala{margin-left:auto;padding:0 0 0 8px}
+.fala.carrega svg{animation:pulsa 1.2s ease-in-out infinite}
+@keyframes pulsa{50%{opacity:.35}}
 .msg .who{width:100%}
 body.foco-on .nav,body.foco-on .fab,body.foco-on .appbar{display:none}
 body.foco-on .shell{padding-left:0;padding-right:0}
@@ -1487,20 +1490,102 @@ function lembreteCard(){
   </details>`;
 }
 
-/* ---------- ouvir: lê em voz alta com a voz do próprio aparelho ---------- */
-const podeFalar = () => 'speechSynthesis' in window;
-function falar(id, texto){
-  const sy = window.speechSynthesis; if (!sy) return toast('este aparelho não tem leitura em voz alta');
-  const era = S.falando; sy.cancel(); S.falando = null; pintaFala();
-  if (era === id) return;
-  const u = new SpeechSynthesisUtterance(texto); u.lang = 'pt-BR'; u.rate = .95;
-  const v = sy.getVoices().find(x => /pt[-_]BR/i.test(x.lang)) || sy.getVoices().find(x => /^pt/i.test(x.lang)); if (v) u.voice = v;
-  u.onend = u.onerror = () => { if (S.falando === id) { S.falando = null; pintaFala(); } };
-  S.falando = id; pintaFala(); sy.speak(u);
+/* ---------- ouvir: voz natural do Gemini (a voz do aparelho soava robótica e saiu) ---------- */
+const VOZES = [['Sulafat','acolhedora'], ['Achernar','suave'], ['Vindemiatrix','tranquila'], ['Sadaltager','masculina']];
+const VOZ_ESTILO = 'em português do Brasil, com calma e carinho, como quem conta uma história a uma amiga; pausas naturais, sem pressa';
+const VOZ_MODELOS = [['int','gemini-3.8-flash-tts'], ['int','gemini-3.8-flash-lite-tts'], ['gc','gemini-2.5-flash-preview-tts'], ['gc','gemini-3.1-flash-tts-preview']];
+const podeFalar = () => geminiReady();
+const vozNome = () => { const v = LS.get('voz', ''); return VOZES.some(x => x[0] === v) ? v : VOZES[0][0]; };
+let AUD = null, falaSeq = 0;
+function audioEl(){
+  if (!AUD) { AUD = new Audio(); AUD.preload = 'auto'; AUD.setAttribute('playsinline', ''); }
+  return AUD;
 }
-const falaBtn = (id, cls = 'linkbtn') => podeFalar() ? `<button class="${cls} fala io" data-falar="${esc(id)}" aria-label="${S.falando === id ? 'Parar' : 'Ouvir'}">${ico(S.falando === id ? 'stop' : 'sound')}<span class="bt">${S.falando === id ? 'parar' : 'ouvir'}</span></button>` : '';
-function pintaFala(){ document.querySelectorAll('[data-falar]').forEach(b => { const on = S.falando === b.dataset.falar; b.innerHTML = ico(on ? 'stop' : 'sound') + `<span class="bt">${on ? 'parar' : 'ouvir'}</span>`; b.setAttribute('aria-label', on ? 'Parar' : 'Ouvir'); }); }
+/* o iPhone só deixa tocar áudio se o play começar dentro do toque: destrava com um silêncio */
+const SILENCIO = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQAAAAA=';
+function destravaAudio(){ const a = audioEl(); try { a.src = SILENCIO; const p = a.play(); if (p && p.catch) p.catch(() => {}); } catch {} }
+function pararFala(){ falaSeq++; if (AUD) { try { AUD.pause(); } catch {} } if (window.speechSynthesis) try { speechSynthesis.cancel(); } catch {} S.falando = null; S.falaCarrega = false; pintaFala(); }
+/* corta o texto em pedaços por frase: o primeiro curto (começa a falar logo), os outros maiores */
+function pedacos(t){
+  const frases = String(t).replace(/\s+/g, ' ').trim().match(/[^.!?…]+[.!?…]+["”’)]*\s*|[^.!?…]+$/g) || [];
+  const out = []; let cur = '';
+  for (const f of frases) { const lim = out.length ? 900 : 320; if (cur && (cur + f).length > lim) { out.push(cur.trim()); cur = ''; } cur += f; }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+const b64bytes = b => { const s = atob(b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
+function wavDe(pcm, rate){
+  const h = new DataView(new ArrayBuffer(44)), w = (o, s) => [...s].forEach((c, i) => h.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); h.setUint32(4, 36 + pcm.length, true); w(8, 'WAVE'); w(12, 'fmt '); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true);
+  h.setUint32(24, rate, true); h.setUint32(28, rate * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true); w(36, 'data'); h.setUint32(40, pcm.length, true);
+  return new Blob([h.buffer, pcm], { type:'audio/wav' });
+}
+function achaAudio(o){
+  if (!o || typeof o !== 'object') return null;
+  const mime = o.mimeType || o.mime_type || '';
+  if (typeof o.data === 'string' && o.data.length > 100 && (o.type === 'audio' || /audio/.test(mime))) return { data:o.data, mime };
+  for (const k in o) { const r = achaAudio(o[k]); if (r) return r; }
+  return null;
+}
+async function vozPedido(api, model, texto, voz){
+  const base = 'https://generativelanguage.googleapis.com/v1beta/';
+  const body = api === 'int'
+    ? { model, input:[{ type:'user_input', content:[{ type:'text', text:texto, annotations:[{ type:'speech_metadata', style:VOZ_ESTILO }] }] }], response_format:{ type:'audio' }, generation_config:{ speech_config:[{ voice:voz }] } }
+    : { contents:[{ role:'user', parts:[{ text:'Leia ' + VOZ_ESTILO + ':\n' + texto }] }], generationConfig:{ responseModalities:['AUDIO'], speechConfig:{ voiceConfig:{ prebuiltVoiceConfig:{ voiceName:voz } } } } };
+  let res;
+  try { res = await fetch(base + (api === 'int' ? 'interactions' : 'models/' + model + ':generateContent'), { method:'POST', headers:{ 'Content-Type':'application/json', 'x-goog-api-key':S.gkey }, body:JSON.stringify(body) }); }
+  catch { throw new AIError('network'); }
+  if (!res.ok) { let m = ''; try { m = (await res.json()).error.message; } catch {}
+    throw new AIError(res.status === 429 ? 'rate_limited' : (res.status === 403 || /API key/i.test(m)) ? 'bad_key' : 'bad_model', m); }
+  const a = achaAudio(await res.json()); if (!a) throw new AIError('empty');
+  const bytes = b64bytes(a.data);
+  if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46) return new Blob([bytes], { type:'audio/wav' });
+  if (/mpeg|mp3|ogg|opus/.test(a.mime)) return new Blob([bytes], { type:a.mime.split(';')[0] });
+  const r = /rate=(\d+)/.exec(a.mime); return wavDe(bytes, r ? +r[1] : 24000);
+}
+/* guarda os áudios já gerados: ouvir de novo não gasta o limite grátis */
+const vozChave = (voz, t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = (h * 33 ^ t.charCodeAt(i)) >>> 0; return 'https://lampada.local/voz/' + voz + '/' + h.toString(36) + '-' + t.length; };
+async function vozAudio(texto){
+  const voz = vozNome(), key = vozChave(voz, texto);
+  let cache = null; try { cache = await caches.open('lampada-voz'); const hit = await cache.match(key); if (hit) return await hit.blob(); } catch {}
+  const salvo = LS.get('vozModelo', null), ordem = salvo ? [salvo].concat(VOZ_MODELOS.filter(m => m[1] !== salvo[1])) : VOZ_MODELOS;
+  let erro = null;
+  for (const [api, model] of ordem) {
+    try { const blob = await vozPedido(api, model, texto, voz); LS.set('vozModelo', [api, model]);
+      if (cache) try { await cache.put(key, new Response(blob, { headers:{ 'Content-Type':blob.type } })); } catch {}
+      return blob; }
+    catch (e) { erro = e; if (e.code === 'bad_key' || e.code === 'network') break; }
+  }
+  throw erro || new AIError('upstream');
+}
+function falar(id, texto){
+  if (S.falando === id) return pararFala();
+  if (!geminiReady()) return toast('pra ouvir, ligue o Gemini em perfil › inteligência artificial');
+  pararFala(); destravaAudio();
+  const partes = pedacos(texto); if (!partes.length) return;
+  const seq = ++falaSeq, a = audioEl(); let url = null;
+  S.falando = id; S.falaCarrega = true; pintaFala();
+  const proms = []; const pega = i => proms[i] || (proms[i] = vozAudio(partes[i]));
+  const toca = async i => {
+    if (seq !== falaSeq) return;
+    if (i >= partes.length) { S.falando = null; S.falaCarrega = false; pintaFala(); return; }
+    let blob;
+    try { blob = await pega(i); if (i + 1 < partes.length) pega(i + 1).catch(() => {}); }
+    catch (e) { if (seq !== falaSeq) return; S.falando = null; S.falaCarrega = false; pintaFala();
+      return toast(e.code === 'rate_limited' ? 'a voz chegou no limite grátis de hoje; amanhã volta' : e.code === 'bad_key' ? 'a chave do Gemini não foi aceita pra voz' : e.code === 'network' ? 'sem internet pra gerar a voz' : 'a voz não respondeu agora; tente de novo daqui a pouco'); }
+    if (seq !== falaSeq) return;
+    if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(blob);
+    a.onended = () => toca(i + 1); a.onerror = () => { if (seq === falaSeq) { S.falando = null; S.falaCarrega = false; pintaFala(); toast('não deu pra tocar o áudio'); } };
+    a.src = url; S.falaCarrega = false; pintaFala();
+    try { await a.play(); } catch { if (seq === falaSeq) { S.falando = null; pintaFala(); toast('toque em ouvir de novo pra tocar'); } }
+  };
+  toca(0);
+}
+function falaRot(id){ const on = S.falando === id; return on && S.falaCarrega ? ['clock', 'preparando…', 'Parar'] : on ? ['stop', 'parar', 'Parar'] : ['sound', 'ouvir', 'Ouvir']; }
+const falaBtn = (id, cls = 'linkbtn') => { if (!podeFalar()) return ''; const [ic, tx, al] = falaRot(id); return `<button class="${cls} fala io" data-falar="${esc(id)}" aria-label="${al}">${ico(ic)}<span class="bt">${tx}</span></button>`; };
+function pintaFala(){ document.querySelectorAll('[data-falar]').forEach(b => { const [ic, tx, al] = falaRot(b.dataset.falar); b.innerHTML = ico(ic) + `<span class="bt">${tx}</span>`; b.setAttribute('aria-label', al); b.classList.toggle('carrega', ic === 'clock'); }); }
 function textoFala(id){
+  if (id === 'voz-teste') return 'Oi! Lâmpada para os meus pés é a tua palavra, e luz para o meu caminho.';
   if (id === 'exp') { const d = cur(), c = capOf(d.key); return [refName(d) + '.', c.titulo || '', c.resumo || '', c.contexto || '', c.levar ? 'Pra levar no dia: ' + c.levar : ''].join(' '); }
   if (id.startsWith('aula:')) { const a = AULAS.find(x => x.id === id.slice(5)); return a ? [a.t + '.', ...a.p, 'Pra pensar: ' + a.q].join(' ') : ''; }
   if (id === 'ponte') { const pt = pontePartes()[0]; return pt ? pt.days.flatMap(d => d.chs).map(k => { const c = capOf(k), v = VERSOS[k]; return [capNome(k) + '.', c.resumo || '', v ? 'Nas palavras da Bíblia: ' + v[0] : ''].join(' '); }).join(' ') : ''; }
@@ -2081,6 +2166,12 @@ function cAjustes(){
     ${IN_CLAUDE ? `<p class="hint">Aqui dentro do Claude a página não consegue falar com o Google, então quem responde é o Claude. A chave vale quando o app estiver publicado no seu endereço.</p>` : ''}
   </section>
   <section class="card">
+    <div class="card-h"><span class="label">${ico('sound')}voz do ouvir</span></div>
+    <div class="seg vozes" role="group" aria-label="Voz">${VOZES.map(v => `<button data-voz="${v[0]}" aria-pressed="${vozNome() === v[0]}">${esc(v[1])}</button>`).join('')}</div>
+    ${geminiReady() ? falaBtn('voz-teste', 'btn ghost').replace(' io"', '"') : ''}
+    <p class="hint">Uma voz natural, gerada pelo Gemini com a sua chave (grátis). O que você já ouviu fica guardado no aparelho e não gasta de novo.</p>
+  </section>
+  <section class="card">
     <div class="card-h"><span class="label muted">no chat, quem responde</span></div>
     <div class="seg">${['gemini','claude'].map(en => `<button data-engine="${en}" aria-pressed="${S.engine === en}">${aiName(en)}</button>`).join('')}</div>
     <p class="hint">${IN_CLAUDE ? 'Se o escolhido não estiver disponível, o app usa o outro.' : 'Com o Claude, a pergunta abre no claude.ai numa aba nova, já com o contexto da leitura. As explicações do dia continuam com o Gemini.'}</p>
@@ -2200,7 +2291,7 @@ const aulaPrompt = a => `Acabei de fazer a aula "${a.t}". Me explica isso um pou
 ['gesturestart','gesturechange'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive:false }));   /* sem zoom de pinça no iPhone e iPad */
 document.addEventListener('click', async e => {
   const rd = e.target.closest('[data-read]'); if (rd) { marcaPasso('ler'); setTimeout(render, 400); return; }
-  const el = e.target.closest('[data-tab],[data-sel],[data-open],[data-open-note],[data-act],[data-chip],[data-engine],[data-plan],[data-estudo],[data-preset],[data-rm-book],[data-modo],[data-ctab],[data-star],[data-unstar],[data-aula],[data-step],[data-done],[data-s3],[data-ctx],[data-go-ajustes],[data-chat],[data-cv],[data-cv-open],[data-cv-ctx],[data-cv-del],[data-cv-askdel],[data-fut],[data-falar],[data-busca],[data-busca-ir],[data-verso-chat],[data-verso-del],[data-junto-del],[data-nivel],[data-bib-nivel],[data-bib-tempo],[data-paleta],[data-tema],[data-simbolo]');
+  const el = e.target.closest('[data-tab],[data-sel],[data-open],[data-open-note],[data-act],[data-chip],[data-engine],[data-plan],[data-estudo],[data-preset],[data-rm-book],[data-modo],[data-ctab],[data-star],[data-unstar],[data-aula],[data-step],[data-done],[data-s3],[data-ctx],[data-go-ajustes],[data-chat],[data-cv],[data-cv-open],[data-cv-ctx],[data-cv-del],[data-cv-askdel],[data-fut],[data-falar],[data-voz],[data-busca],[data-busca-ir],[data-verso-chat],[data-verso-del],[data-junto-del],[data-nivel],[data-bib-nivel],[data-bib-tempo],[data-paleta],[data-tema],[data-simbolo]');
   if (!el) return;
   const ds = el.dataset;
   if (ds.tab) { if (ds.tab !== 'perfil') S.edit = null; if (ds.tab === 'aprender') S.aula = null; if (ds.tab === 'caminhada') S.form = null; return go(ds.tab); }
@@ -2221,6 +2312,7 @@ document.addEventListener('click', async e => {
   if (ds.ctab) { S.ctab = ds.ctab; return render(); }
   if (ds.engine) { S.engine = ds.engine; saveIA(); return render(); }
   if (ds.falar) return falar(ds.falar, textoFala(ds.falar));
+  if (ds.voz) { LS.set('voz', ds.voz); pararFala(); render(); return falar('voz-teste', textoFala('voz-teste')); }
   if (ds.busca) { if (ds.busca === 'abrir') { S.chatOpen = false; return openBusca(); } S.buscaOpen = false; return render(); }
   if (ds.buscaIr) { S.busca = ds.buscaIr; S.guardando = false; return render(); }
   if (ds.versoChat) { const v = S.versos[ds.versoChat]; S.buscaOpen = false; novaConversa('ref:' + ds.versoChat); openChat(); return; }
@@ -2270,7 +2362,7 @@ document.addEventListener('click', async e => {
     case 'ponte-sair': S.ponte = false; S.fx.view = true; render(); window.scrollTo({ top:0 }); break;
     case 'ponte-ok': ponteOk(); break;
     case 'foco': S.foco = true; S.fx.view = true; render(); window.scrollTo({ top:0 }); break;
-    case 'foco-sair': S.foco = false; S.fx.view = true; if (window.speechSynthesis) speechSynthesis.cancel(); S.falando = null; render(); break;
+    case 'foco-sair': S.foco = false; S.fx.view = true; pararFala(); render(); break;
     case 'semana-pergunta': perguntaSemana(); break;
     case 'semana-min': S.ui.semanaMin = !S.ui.semanaMin; saveUI(); render(); break;
     case 'busca-chat': case 'busca-explicar': { const r = lerRef(S.busca); if (!r) break; S.buscaOpen = false; novaConversa('ref:' + refKey(r)); if (ds.act === 'busca-explicar') { perguntar(`Me explica ${refTxt(r)} de um jeito simples: o que acontece, o contexto e o que isso pode dizer pra minha vida.`); } else openChat(); break; }
