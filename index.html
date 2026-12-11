@@ -421,6 +421,16 @@ body.foco-on .shell{padding-left:0;padding-right:0}
 .foco-acts{display:flex;gap:10px}
 .foco-acts > *{flex:1}
 .semana .stat b{font-size:24px}
+.pc{display:flex;flex-direction:column;gap:8px;padding:16px 0 0;border-top:1px solid var(--line)}
+.card-h + .pc{border-top:0;padding-top:0}
+.pc-ref{margin:0;font-size:12.5px;font-weight:500;color:var(--rose-ink)}
+.pc-ref span{font-weight:400;color:var(--muted)}
+.pc-v{margin:0;display:flex;flex-direction:column;gap:2px;padding-left:14px;border-left:2px solid var(--rose-soft)}
+.pc-v .serif{font-size:19px;line-height:1.35;color:var(--ink)}
+.pc-v small{font-size:11.5px;color:var(--muted)}
+.ponte-parte .btn{margin-top:4px}
+.ponte-prox{padding-block:18px}
+.ponte-prox .label{font-size:15px!important}
 .passos{margin:12px 0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:13.5px;line-height:1.6;color:var(--ink)}
 .passos b{font-weight:500}
 .minbtn .i{transform:rotate(-90deg);transition:transform .2s}
@@ -583,6 +593,7 @@ body.chat-open{overflow:hidden}
 <script src="conteudo-mateus.js"></script>
 <script src="conteudo-joao.js"></script>
 <script src="conteudo-atos.js"></script>
+<script src="conteudo-versos.js"></script>
 <script>
 (() => {
 const BIBLIA = ('GEN|Gênesis|Gn|50;EXO|Êxodo|Êx|40;LEV|Levítico|Lv|27;NUM|Números|Nm|36;DEU|Deuteronômio|Dt|34;JOS|Josué|Js|24;JDG|Juízes|Jz|21;RUT|Rute|Rt|4;1SA|1 Samuel|1Sm|31;2SA|2 Samuel|2Sm|24;1KI|1 Reis|1Rs|22;2KI|2 Reis|2Rs|25;1CH|1 Crônicas|1Cr|29;2CH|2 Crônicas|2Cr|36;EZR|Esdras|Ed|10;NEH|Neemias|Ne|13;EST|Ester|Et|10;JOB|Jó|Jó|42;PSA|Salmos|Sl|150;PRO|Provérbios|Pv|31;ECC|Eclesiastes|Ec|12;SNG|Cânticos|Ct|8;ISA|Isaías|Is|66;JER|Jeremias|Jr|52;LAM|Lamentações|Lm|5;EZK|Ezequiel|Ez|48;DAN|Daniel|Dn|12;HOS|Oseias|Os|14;JOL|Joel|Jl|3;AMO|Amós|Am|9;OBA|Obadias|Ob|1;JON|Jonas|Jn|4;MIC|Miqueias|Mq|7;NAM|Naum|Na|3;HAB|Habacuque|Hc|3;ZEP|Sofonias|Sf|3;HAG|Ageu|Ag|2;ZEC|Zacarias|Zc|14;MAL|Malaquias|Ml|4;MAT|Mateus|Mt|28;MRK|Marcos|Mc|16;LUK|Lucas|Lc|24;JHN|João|Jo|21;ACT|Atos|At|28;ROM|Romanos|Rm|16;1CO|1 Coríntios|1Co|16;2CO|2 Coríntios|2Co|13;GAL|Gálatas|Gl|6;EPH|Efésios|Ef|6;PHP|Filipenses|Fp|4;COL|Colossenses|Cl|4;1TH|1 Tessalonicenses|1Ts|5;2TH|2 Tessalonicenses|2Ts|3;1TI|1 Timóteo|1Tm|6;2TI|2 Timóteo|2Tm|4;TIT|Tito|Tt|3;PHM|Filemom|Fm|1;HEB|Hebreus|Hb|13;JAS|Tiago|Tg|5;1PE|1 Pedro|1Pe|5;2PE|2 Pedro|2Pe|3;1JN|1 João|1Jo|5;2JN|2 João|2Jo|1;3JN|3 João|3Jo|1;JUD|Judas|Jd|1;REV|Apocalipse|Ap|22')
@@ -1492,6 +1503,7 @@ function pintaFala(){ document.querySelectorAll('[data-falar]').forEach(b => { c
 function textoFala(id){
   if (id === 'exp') { const d = cur(), c = capOf(d.key); return [refName(d) + '.', c.titulo || '', c.resumo || '', c.contexto || '', c.levar ? 'Pra levar no dia: ' + c.levar : ''].join(' '); }
   if (id.startsWith('aula:')) { const a = AULAS.find(x => x.id === id.slice(5)); return a ? [a.t + '.', ...a.p, 'Pra pensar: ' + a.q].join(' ') : ''; }
+  if (id === 'ponte') { const pt = pontePartes()[0]; return pt ? pt.days.flatMap(d => d.chs).map(k => { const c = capOf(k), v = VERSOS[k]; return [capNome(k) + '.', c.resumo || '', v ? 'Nas palavras da Bíblia: ' + v[0] : ''].join(' '); }).join(' ') : ''; }
   if (id.startsWith('msg:')) { const [, cid, i] = id.split(':'); const c = S.conversas[cid]; return c && c.turns[+i] ? c.turns[+i].content : ''; }
   return '';
 }
@@ -1710,13 +1722,80 @@ function banner(){
   if (!nome()) return `<button class="banner" data-tab="perfil"><span class="ic">${ico('heart')}</span><span><b>Como você quer ser chamado?</b> Monte seu perfil: nome, foto e cores.</span>${ico('right')}</button>`;
   const p = plan(), pr = progresso(p), t = todayIdx(p);
   if (t >= p.days.length) return `<button class="banner" data-tab="caminhada"><span class="ic">${ico('heart')}</span><span><b>Você terminou "${esc(p.nome)}".</b> Escolha o próximo plano ou um estudo pra continuar.</span>${ico('right')}</button>`;
+  if (pr.atras.length >= PONTE_MIN) return `<button class="banner" data-act="ponte"><span class="ic">${ico('clock')}</span><span><b>${pr.atras.length} leituras ficaram pra trás.</b> Toque pra colocar em dia sem ler tudo de uma vez: cada capítulo contado de forma breve.</span>${ico('right')}</button>`;
   if (pr.atras.length) { const f = pr.atras[0];
     return `<button class="banner" data-sel="${f.i}"><span class="ic">${ico('clock')}</span><span>${pr.atras.length === 1 ? `<b>${esc(refName(f))}</b> ficou pra trás. Toque pra ler.` : `<b>${pr.atras.length} leituras</b> pra colocar em dia, começando por ${esc(refName(f))}.`}</span>${ico('right')}</button>`; }
   return '';
 }
 
+/* ---------- colocar em dia: o que ficou pra trás, capítulo por capítulo, contado de forma breve ---------- */
+const VERSOS = window.LAMPADA_VERSOS || {};
+const PONTE_MIN = 3, PONTE_PARTE = 8;
+const capNome = k => { const x = chOf(k); return x.book.n + ' ' + x.cap; };
+function pontePartes(){
+  const p = plan(), livros = [], partes = [];
+  progresso(p).atras.forEach(d => { const b = chOf(d.chs[0]).book, l = livros[livros.length - 1]; if (l && l.book === b) l.days.push(d); else livros.push({ book:b, days:[d] }); });
+  livros.forEach(l => { const k = Math.ceil(l.days.length / PONTE_PARTE), n = l.days.length;   /* partes do mesmo tamanho dentro de cada livro */
+    for (let i = 0; i < k; i++) partes.push({ book:l.book, days:l.days.slice(Math.round(i * n / k), Math.round((i + 1) * n / k)) }); });
+  return partes;
+}
+const ponteNome = pt => { const a = chOf(pt.days[0].chs[0]), z = chOf(pt.days[pt.days.length - 1].chs.slice(-1)[0]);
+  return a.book === z.book ? (a.cap === z.cap ? `${a.book.n} ${a.cap}` : `${a.book.n} ${a.cap} a ${z.cap}`) : `${a.book.n} ${a.cap} a ${z.book.n} ${z.cap}`; };
+function ponteCap(k){
+  const c = capOf(k), x = chOf(k), v = VERSOS[k];
+  return `<div class="pc">
+    <p class="pc-ref">${esc(x.book.n)} ${x.cap}${c.titulo ? ` · <span>${esc(c.titulo)}</span>` : ''}</p>
+    ${c.resumo ? `<p class="prose">${esc(c.resumo)}</p>` : `<p class="hint" style="margin:0">${S.busy.ponte ? 'preparando o resumo deste capítulo…' : 'Sem resumo pronto ainda.'} <a href="${yvKey(k)}" target="_blank" rel="noopener">abrir na NTLH</a></p>`}
+    ${v ? `<p class="pc-v"><span class="serif">“${esc(v[0])}”</span><small>${esc(x.book.n)} ${esc(v[1])}</small></p>` : ''}
+    ${v && v[2] ? `<a class="linkbtn" href="${yvKey(k)}" target="_blank" rel="noopener">${ico('book')}vale ler este inteiro na NTLH</a>` : ''}
+  </div>`;
+}
+function viewPonte(){
+  const p = plan(), partes = pontePartes(), t = todayIdx(p), hoje = p.days[Math.min(Math.max(0, t), p.days.length - 1)];
+  if (!partes.length) { S.ponte = false; return viewHoje(); }
+  const caps = partes.reduce((n, pt) => n + pt.days.reduce((m, d) => m + d.chs.length, 0), 0);
+  const faltam = partes.flatMap(pt => pt.days.flatMap(d => d.chs)).filter(k => !capOf(k).resumo);
+  if (faltam.length && aiEngine() && !S.busy.ponte && !tried.has('ponte' + faltam[0])) { tried.add('ponte' + faltam[0]); setTimeout(() => ponteIA(faltam), 50); }
+  return `<div class="view">
+  <button class="linkbtn" data-act="ponte-sair" style="padding:0"><span style="display:inline-flex;transform:scaleX(-1)">${ico('right')}</span>voltar pra leitura de hoje</button>
+  <header class="top"><div><p class="eyebrow">${ico('path')}colocar em dia</p><h1 class="title">o que você <em>perdeu</em></h1></div></header>
+  <section class="card rose">
+    <p class="prose">São ${caps} capítulos, de ${esc(capNome(partes[0].days[0].chs[0]))} a ${esc(capNome(partes[partes.length - 1].days.slice(-1)[0].chs.slice(-1)[0]))}, contados de forma breve e na ordem, com uma frase de cada um nas palavras da Bíblia. Leia uma parte por vez e toque em <b>li esta parte</b>. No fim, você segue da leitura de hoje${hoje && t < p.days.length ? `: <b>${esc(refName(hoje))}</b>` : ''}.</p>
+    <div class="meta-row"><span>${partes.length} ${partes.length === 1 ? 'parte' : 'partes'}</span><span>cerca de ${Math.max(5, Math.round(caps * 0.7))} minutos no total</span></div>
+  </section>
+  ${partes.map((pt, i) => { const ks = pt.days.flatMap(d => d.chs);
+    return i === 0 ? `<section class="card ponte-parte">
+    <div class="card-h"><span class="label">${esc(ponteNome(pt))}</span><span class="hero-r"><span class="small">parte 1 de ${partes.length}</span>${falaBtn('ponte')}</span></div>
+    ${ks.map(ponteCap).join('')}
+    <button class="btn primary" data-act="ponte-ok">${ico('check')}li esta parte</button>
+  </section>` : `<section class="card ponte-prox"><div class="card-h"><span class="label muted">${esc(ponteNome(pt))}</span><span class="small">parte ${i + 1} · ${ks.length} ${ks.length === 1 ? 'capítulo' : 'capítulos'}</span></div></section>`; }).join('')}
+  ${partes.length > 1 ? `<p class="hint" style="text-align:center;margin:0">As próximas partes abrem quando você terminar a de cima.</p>` : ''}
+  </div>`;
+}
+function ponteOk(){
+  const p = plan(), L = lidosOf(p), pt = pontePartes()[0]; if (!pt) return;
+  const dia = iso(new Date()); pt.days.forEach(d => { if (!L[d.key]) L[d.key] = dia; });
+  p.id === 'natal' ? savePerfil() : savePlano(p);
+  const resto = pontePartes().length;
+  if (!resto) { S.ponte = false; S.sel = null; S.open = null; toast('tudo em dia! agora é a leitura de hoje'); return go('hoje'); }
+  toast(`${ponteNome(pt)} em dia · falta${resto === 1 ? '' : 'm'} ${resto} ${resto === 1 ? 'parte' : 'partes'}`); S.fx.view = true; render(); window.scrollTo({ top:0, behavior:'smooth' });
+}
+async function ponteIA(keys){
+  if (S.busy.ponte) return; S.busy.ponte = true; render();
+  try {
+    for (let i = 0; i < keys.length; i += 8) {
+      const lote = keys.slice(i, i + 8), refs = lote.map(k => { const x = chOf(k); return x.book.n + ' ' + x.cap; });
+      const r = await aiJSON(`Prepare explicações para estes capítulos, nesta ordem: ${refs.join('; ')}.\nResponda só com um array JSON, um objeto por capítulo, na mesma ordem:\n[{"titulo":"até 7 palavras, em minúsculas","resumo":"${NV().exp}, sem citar o texto bíblico","contexto":"${NV().ctx}","levar":"uma pergunta curta e acolhedora para o dia"}]`);
+      if (Array.isArray(r)) for (let j = 0; j < lote.length; j++) { const x = r[j]; if (x && x.resumo) await saveCap(lote[j], { titulo:String(x.titulo || ''), resumo:String(x.resumo), contexto:String(x.contexto || ''), levar:String(x.levar || '') }); }
+      render();
+    }
+  } catch (e) { oops(e); }
+  S.busy.ponte = false; render();
+}
+
 /* ---------- telas ---------- */
 function viewHoje(){
+  if (S.ponte) return viewPonte();
   const d = cur();
   return `<div class="view">${header()}${banner()}${new Date().getDay() === 0 ? semanaCard(true) : ''}${heroCard(d)}${explainCard(d)}${stepsCard(d)}${trilhaCard()}${localNote()}</div>`;
 }
@@ -2081,7 +2160,7 @@ function visual(){
   document.querySelectorAll('[data-act="tema-toggle"]').forEach(b => { b.innerHTML = ico(escuro() ? 'sun' : 'moon'); b.setAttribute('aria-label', escuro() ? 'Modo claro' : 'Modo escuro'); });
   const pn = document.getElementById('pal-nome'); if (pn) pn.textContent = (PALETAS.find(x => x.id === S.ui.paleta) || PALETAS[0]).nome;
 }
-function go(tab){ S.fx.view = true; S.foco = false; S.tab = tab; S.confirmDel = false; try { history.replaceState(null, '', '#' + tab); } catch {} render(); window.scrollTo({ top:0 }); }
+function go(tab){ S.fx.view = true; S.foco = false; S.ponte = false; S.tab = tab; S.confirmDel = false; try { history.replaceState(null, '', '#' + tab); } catch {} render(); window.scrollTo({ top:0 }); }
 function readHash(){ const h = (location.hash || '').slice(1); if (VIEWS[h]) S.tab = h; if (h === 'conversa') S.chatOpen = true; }
 function setAtivo(id){ S.ativo = id; S.sel = null; S.open = null; S.confirmDel = false; savePerfil(); }
 let tt;
@@ -2187,6 +2266,9 @@ document.addEventListener('click', async e => {
     case 'junto-enviar': { const txt = `Vamos ler a Bíblia juntos no lâmpada? Entre em ${location.origin + location.pathname} e coloque o meu código em caminhada › planos › ler junto: ${S.ui.code}`;
       if (navigator.share) navigator.share({ text:txt }).catch(() => {}); else if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => toast('convite copiado'), () => toast('seu código: ' + S.ui.code)); else toast('seu código: ' + S.ui.code); break; }
     case 'bib-criar': criarBiblia(); break;
+    case 'ponte': S.ponte = true; S.fx.view = true; render(); window.scrollTo({ top:0 }); break;
+    case 'ponte-sair': S.ponte = false; S.fx.view = true; render(); window.scrollTo({ top:0 }); break;
+    case 'ponte-ok': ponteOk(); break;
     case 'foco': S.foco = true; S.fx.view = true; render(); window.scrollTo({ top:0 }); break;
     case 'foco-sair': S.foco = false; S.fx.view = true; if (window.speechSynthesis) speechSynthesis.cancel(); S.falando = null; render(); break;
     case 'semana-pergunta': perguntaSemana(); break;
