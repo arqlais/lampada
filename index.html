@@ -391,6 +391,8 @@ input[type=range]{width:100%;accent-color:var(--rosa)}
 /* iPhone: campos de data e hora ignoram a largura e passam da borda do cartão */
 input.inp[type=date],input.inp[type=time]{-webkit-appearance:none;appearance:none;display:block;width:100%;max-width:100%;min-width:0;line-height:48px;text-align:left}
 input.inp[type=date]::-webkit-date-and-time-value,input.inp[type=time]::-webkit-date-and-time-value{text-align:left;margin:0}
+.vozdiag{border-top:1px solid var(--line);padding-top:10px;display:grid;gap:6px}
+.vozdiag p{margin:0;word-break:break-word}
 .seg.vozes{grid-auto-flow:row;grid-template-columns:1fr 1fr;border-radius:24px}
 .seg button svg.i{width:15px;height:15px;vertical-align:-3px;margin-right:2px}
 .pals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -1494,7 +1496,7 @@ function lembreteCard(){
 const VOZES = [['Sulafat','acolhedora'], ['Achernar','suave'], ['Vindemiatrix','tranquila'], ['Sadaltager','masculina']];
 const VOZ_ESTILO = 'em português do Brasil, com calma e carinho, como quem conta uma história a uma amiga; pausas naturais, sem pressa';
 const VOZ_MODELOS = [['int','gemini-3.8-flash-tts'], ['int','gemini-3.8-flash-lite-tts'], ['gc','gemini-2.5-flash-preview-tts'], ['gc','gemini-3.1-flash-tts-preview']];
-const podeFalar = () => geminiReady();
+const podeFalar = () => geminiReady() || !!vozBoa();
 const vozNome = () => { const v = LS.get('voz', ''); return VOZES.some(x => x[0] === v) ? v : VOZES[0][0]; };
 let AUD = null, falaSeq = 0;
 function audioEl(){
@@ -1549,18 +1551,32 @@ async function vozAudio(texto){
   const voz = vozNome(), key = vozChave(voz, texto);
   let cache = null; try { cache = await caches.open('lampada-voz'); const hit = await cache.match(key); if (hit) return await hit.blob(); } catch {}
   const salvo = LS.get('vozModelo', null), ordem = salvo ? [salvo].concat(VOZ_MODELOS.filter(m => m[1] !== salvo[1])) : VOZ_MODELOS;
-  let erro = null;
+  const erros = [];
   for (const [api, model] of ordem) {
-    try { const blob = await vozPedido(api, model, texto, voz); LS.set('vozModelo', [api, model]);
+    try { const blob = await vozPedido(api, model, texto, voz); LS.set('vozModelo', [api, model]); LS.set('vozDiag', null);
       if (cache) try { await cache.put(key, new Response(blob, { headers:{ 'Content-Type':blob.type } })); } catch {}
       return blob; }
-    catch (e) { erro = e; if (e.code === 'bad_key' || e.code === 'network') break; }
+    catch (e) { erros.push(e); e.modelo = model; if (e.code === 'bad_key' || e.code === 'network') break; }
   }
-  throw erro || new AIError('upstream');
+  /* guarda o que o Google respondeu, pra aparecer em perfil › voz do ouvir */
+  LS.set('vozDiag', { quando:Date.now(), itens:erros.map(e => [e.modelo, e.code, String(e.message || '').slice(0, 160)]) });
+  const pri = ['bad_key', 'rate_limited', 'network', 'upstream', 'empty', 'bad_model'];
+  throw erros.sort((a, b) => pri.indexOf(a.code) - pri.indexOf(b.code))[0] || new AIError('upstream');
+}
+/* voz do aparelho só se for uma das vozes boas (aprimorada/premium); a comum soa robótica */
+function vozBoa(){
+  const sy = window.speechSynthesis; if (!sy) return null;
+  const vs = sy.getVoices().filter(v => /^pt[-_]BR/i.test(v.lang));
+  return vs.find(v => /premium/i.test(v.name + v.voiceURI)) || vs.find(v => /enhanced|aprimorad|melhorad|neural|natural/i.test(v.name + v.voiceURI)) || null;
+}
+function falarSistema(id, texto, v){
+  const sy = window.speechSynthesis, u = new SpeechSynthesisUtterance(texto); u.lang = 'pt-BR'; u.voice = v; u.rate = .95;
+  u.onend = u.onerror = () => { if (S.falando === id) { S.falando = null; pintaFala(); } };
+  S.falando = id; S.falaCarrega = false; pintaFala(); sy.speak(u);
 }
 function falar(id, texto){
   if (S.falando === id) return pararFala();
-  if (!geminiReady()) return toast('pra ouvir, ligue o Gemini em perfil › inteligência artificial');
+  if (!geminiReady()) { pararFala(); const v = vozBoa(); return v ? falarSistema(id, texto, v) : toast('pra ouvir, ligue o Gemini em perfil › inteligência artificial'); }
   pararFala(); destravaAudio();
   const partes = pedacos(texto); if (!partes.length) return;
   const seq = ++falaSeq, a = audioEl(); let url = null;
@@ -1572,7 +1588,9 @@ function falar(id, texto){
     let blob;
     try { blob = await pega(i); if (i + 1 < partes.length) pega(i + 1).catch(() => {}); }
     catch (e) { if (seq !== falaSeq) return; S.falando = null; S.falaCarrega = false; pintaFala();
-      return toast(e.code === 'rate_limited' ? 'a voz chegou no limite grátis de hoje; amanhã volta' : e.code === 'bad_key' ? 'a chave do Gemini não foi aceita pra voz' : e.code === 'network' ? 'sem internet pra gerar a voz' : 'a voz não respondeu agora; tente de novo daqui a pouco'); }
+      const v = i === 0 && vozBoa(); if (v) return falarSistema(id, partes.join(' '), v);
+      if (location.hash === '#perfil' || S.tab === 'perfil') render();
+      return toast(e.code === 'rate_limited' ? 'a voz do Gemini chegou no limite grátis; o motivo está em perfil › voz do ouvir' : e.code === 'bad_key' ? 'o Google não aceitou a chave pra voz (veja em perfil › voz do ouvir)' : e.code === 'network' ? 'sem internet pra gerar a voz' : 'a voz não respondeu; o motivo está em perfil › voz do ouvir'); }
     if (seq !== falaSeq) return;
     if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(blob);
     a.onended = () => toca(i + 1); a.onerror = () => { if (seq === falaSeq) { S.falando = null; S.falaCarrega = false; pintaFala(); toast('não deu pra tocar o áudio'); } };
@@ -2153,6 +2171,11 @@ function contaCard(){
     <p class="hint">Tudo o que você faz fica salvo nesta conta e aparece em qualquer aparelho em que você entrar.</p>
     <button class="btn ghost" data-act="sair">${ico('exit')}sair da conta</button></section>`;
 }
+function vozDiagHTML(){
+  const d = LS.get('vozDiag', null); if (!d || !d.itens || !d.itens.length) return '';
+  const nome = { rate_limited:'limite grátis', bad_key:'chave recusada', bad_model:'modelo indisponível', network:'sem internet', empty:'veio sem áudio', upstream:'erro do Google' };
+  return `<div class="vozdiag"><span class="label muted" style="font-size:10.5px">da última vez, o Google respondeu</span>${d.itens.map(x => `<p class="small"><b class="mono">${esc(x[0])}</b> · ${esc(nome[x[1]] || x[1])}${x[2] ? `<br><span class="mono">${esc(x[2])}</span>` : ''}</p>`).join('')}${vozBoa() ? '' : `<p class="hint">Enquanto isso, dá pra usar a voz <b>aprimorada</b> do iPhone: Ajustes › Acessibilidade › Conteúdo Falado › Vozes › Português (Brasil) › baixe a Luciana (ou o Felipe) na versão <b>aprimorada</b> ou premium. O app usa ela quando o Gemini não responder.</p>`}</div>`;
+}
 function cAjustes(){
   return `<section class="card">
     <div class="card-h"><span class="label">${ico('key')}Gemini</span><span class="small">${geminiReady() ? 'conectado' : IN_CLAUDE ? 'no app publicado' : S.gkey ? 'chave salva' : 'sem chave'}</span></div>
@@ -2170,6 +2193,7 @@ function cAjustes(){
     <div class="seg vozes" role="group" aria-label="Voz">${VOZES.map(v => `<button data-voz="${v[0]}" aria-pressed="${vozNome() === v[0]}">${esc(v[1])}</button>`).join('')}</div>
     ${geminiReady() ? falaBtn('voz-teste', 'btn ghost').replace(' io"', '"') : ''}
     <p class="hint">Uma voz natural, gerada pelo Gemini com a sua chave (grátis). O que você já ouviu fica guardado no aparelho e não gasta de novo.</p>
+    ${vozDiagHTML()}
   </section>
   <section class="card">
     <div class="card-h"><span class="label muted">no chat, quem responde</span></div>
