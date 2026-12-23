@@ -1538,7 +1538,7 @@ async function vozPedido(api, model, texto, voz){
   try { res = await fetch(base + (api === 'int' ? 'interactions' : 'models/' + model + ':generateContent'), { method:'POST', headers:{ 'Content-Type':'application/json', 'x-goog-api-key':S.gkey }, body:JSON.stringify(body) }); }
   catch { throw new AIError('network'); }
   if (!res.ok) { let m = ''; try { m = (await res.json()).error.message; } catch {}
-    throw new AIError(res.status === 429 ? 'rate_limited' : (res.status === 403 || /API key/i.test(m)) ? 'bad_key' : 'bad_model', m); }
+    throw new AIError(/prepayment|credits are depleted|billing/i.test(m) ? 'sem_credito' : res.status === 429 ? 'rate_limited' : (res.status === 403 || /API key/i.test(m)) ? 'bad_key' : 'bad_model', m); }
   const a = achaAudio(await res.json()); if (!a) throw new AIError('empty');
   const bytes = b64bytes(a.data);
   if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46) return new Blob([bytes], { type:'audio/wav' });
@@ -1556,11 +1556,11 @@ async function vozAudio(texto){
     try { const blob = await vozPedido(api, model, texto, voz); LS.set('vozModelo', [api, model]); LS.set('vozDiag', null);
       if (cache) try { await cache.put(key, new Response(blob, { headers:{ 'Content-Type':blob.type } })); } catch {}
       return blob; }
-    catch (e) { erros.push(e); e.modelo = model; if (e.code === 'bad_key' || e.code === 'network') break; }
+    catch (e) { erros.push(e); e.modelo = model; if (e.code === 'bad_key' || e.code === 'network' || e.code === 'sem_credito') break; }
   }
   /* guarda o que o Google respondeu, pra aparecer em perfil › voz do ouvir */
   LS.set('vozDiag', { quando:Date.now(), itens:erros.map(e => [e.modelo, e.code, String(e.message || '').slice(0, 160)]) });
-  const pri = ['bad_key', 'rate_limited', 'network', 'upstream', 'empty', 'bad_model'];
+  const pri = ['sem_credito', 'bad_key', 'rate_limited', 'network', 'upstream', 'empty', 'bad_model'];
   throw erros.sort((a, b) => pri.indexOf(a.code) - pri.indexOf(b.code))[0] || new AIError('upstream');
 }
 /* voz do aparelho só se for uma das vozes boas (aprimorada/premium); a comum soa robótica */
@@ -1590,7 +1590,7 @@ function falar(id, texto){
     catch (e) { if (seq !== falaSeq) return; S.falando = null; S.falaCarrega = false; pintaFala();
       const v = i === 0 && vozBoa(); if (v) return falarSistema(id, partes.join(' '), v);
       if (location.hash === '#perfil' || S.tab === 'perfil') render();
-      return toast(e.code === 'rate_limited' ? 'a voz do Gemini chegou no limite grátis; o motivo está em perfil › voz do ouvir' : e.code === 'bad_key' ? 'o Google não aceitou a chave pra voz (veja em perfil › voz do ouvir)' : e.code === 'network' ? 'sem internet pra gerar a voz' : 'a voz não respondeu; o motivo está em perfil › voz do ouvir'); }
+      return toast(e.code === 'sem_credito' ? 'a chave é de um projeto com faturamento e o crédito acabou; troque por uma chave de projeto sem faturamento' : e.code === 'rate_limited' ? 'a voz do Gemini chegou no limite grátis; o motivo está em perfil › voz do ouvir' : e.code === 'bad_key' ? 'o Google não aceitou a chave pra voz (veja em perfil › voz do ouvir)' : e.code === 'network' ? 'sem internet pra gerar a voz' : 'a voz não respondeu; o motivo está em perfil › voz do ouvir'); }
     if (seq !== falaSeq) return;
     if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(blob);
     a.onended = () => toca(i + 1); a.onerror = () => { if (seq === falaSeq) { S.falando = null; S.falaCarrega = false; pintaFala(); toast('não deu pra tocar o áudio'); } };
@@ -2173,8 +2173,8 @@ function contaCard(){
 }
 function vozDiagHTML(){
   const d = LS.get('vozDiag', null); if (!d || !d.itens || !d.itens.length) return '';
-  const nome = { rate_limited:'limite grátis', bad_key:'chave recusada', bad_model:'modelo indisponível', network:'sem internet', empty:'veio sem áudio', upstream:'erro do Google' };
-  return `<div class="vozdiag"><span class="label muted" style="font-size:10.5px">da última vez, o Google respondeu</span>${d.itens.map(x => `<p class="small"><b class="mono">${esc(x[0])}</b> · ${esc(nome[x[1]] || x[1])}${x[2] ? `<br><span class="mono">${esc(x[2])}</span>` : ''}</p>`).join('')}${vozBoa() ? '' : `<p class="hint">Enquanto isso, dá pra usar a voz <b>aprimorada</b> do iPhone: Ajustes › Acessibilidade › Conteúdo Falado › Vozes › Português (Brasil) › baixe a Luciana (ou o Felipe) na versão <b>aprimorada</b> ou premium. O app usa ela quando o Gemini não responder.</p>`}</div>`;
+  const nome = { sem_credito:'projeto com faturamento, sem crédito', rate_limited:'limite grátis', bad_key:'chave recusada', bad_model:'modelo indisponível', network:'sem internet', empty:'veio sem áudio', upstream:'erro do Google' };
+  return `<div class="vozdiag"><span class="label muted" style="font-size:10.5px">da última vez, o Google respondeu</span>${d.itens.some(x => x[1] === 'sem_credito') ? `<p class="hint"><b>Como resolver:</b> essa chave é de um projeto <b>com faturamento</b>, e lá o crédito pré-pago acabou. Em <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>, toque em <b>Criar chave</b> › <b>criar em um projeto novo</b> (sem colocar cartão) e cole a chave nova aqui em cima. Projeto sem faturamento usa o limite grátis e nunca cobra.</p>` : ''}${d.itens.map(x => `<p class="small"><b class="mono">${esc(x[0])}</b> · ${esc(nome[x[1]] || x[1])}${x[2] ? `<br><span class="mono">${esc(x[2])}</span>` : ''}</p>`).join('')}${vozBoa() ? '' : `<p class="hint">Enquanto isso, dá pra usar a voz <b>aprimorada</b> do iPhone: Ajustes › Acessibilidade › Conteúdo Falado › Vozes › Português (Brasil) › baixe a Luciana (ou o Felipe) na versão <b>aprimorada</b> ou premium. O app usa ela quando o Gemini não responder.</p>`}</div>`;
 }
 function cAjustes(){
   return `<section class="card">
